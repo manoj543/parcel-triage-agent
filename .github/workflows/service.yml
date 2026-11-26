@@ -1,0 +1,44 @@
+name: Test and deploy
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - name: Smoke-test the service image
+        run: |
+          docker build -t parcel-triage .
+          docker run -d --name parcel -e PORT=10000 -p 127.0.0.1:10000:10000 parcel-triage
+          curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://localhost:10000/healthz
+          curl -fsS -H 'Content-Type: application/json' -d '{"order_id":"HYD-1001"}' http://localhost:10000/v1/investigations | jq -e '.finding == "carrier_delay"'
+  deploy:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-parcel-main
+      cancel-in-progress: true
+    steps:
+      - name: Request deployment of the tested commit
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::notice::First setup — add RENDER_DEPLOY_HOOK_URL to enable deployment."
+            exit 0
+          fi
+          curl --fail --silent --show-error --output /dev/null --request POST "${HOOK}&ref=${GITHUB_SHA}"

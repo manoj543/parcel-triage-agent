@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: parcel-triage
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeployTrigger: off
+    healthCheckPath: /healthz
+    envVars:
+      - key: PLANNER_MODE
+        value: groq
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SERVICE_API_KEY
+        generateValue: true
