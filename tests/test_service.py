@@ -1,4 +1,8 @@
+import json
+
+import httpx
 import pytest
+from groq import APIStatusError
 from fastapi.testclient import TestClient
 from groq.resources.chat.completions import AsyncCompletions
 from groq.types.chat import ChatCompletion
@@ -50,12 +54,11 @@ def test_groq_routing(monkeypatch, choice, expected):
     monkeypatch.setenv("SERVICE_API_KEY", "local-test")
 
     async def completion(self, **kwargs):
-        name = kwargs["tools"][0]["function"]["name"]
+        assert kwargs["response_format"] == {"type": "json_object"}
         return ChatCompletion.model_validate({
             "id": "mock", "created": 0, "model": "mock", "object": "chat.completion",
-            "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
-                "role": "assistant", "tool_calls": [{"id": "call1", "type": "function",
-                "function": {"name": name, "arguments": '{"action":"' + choice + '"}'}}]}}],
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                "role": "assistant", "content": json.dumps({"action": choice})}}],
         })
 
     monkeypatch.setattr(AsyncCompletions, "create", completion)
@@ -67,3 +70,22 @@ def test_groq_routing(monkeypatch, choice, expected):
             assert report["mode"] == "groq"
             assert report["finding"] == "carrier_delay"
             assert [e["source"] for e in report["evidence"]] == ["order", "warehouse", "carrier"]
+
+@pytest.mark.parametrize("status,code,expected", [
+    (401, "invalid_api_key", "GROQ_API_KEY"),
+    (403, "permission_denied", "permissions"),
+    (400, "model_decommissioned", "GROQ_MODEL"),
+    (404, "model_not_found", "GROQ_MODEL"),
+    (429, "rate_limit_exceeded", "limits"),
+    (503, None, "Provider unavailable"),
+])
+def test_provider_diagnostics(status, code, expected):
+    from app.agent import groq_error
+
+    exc = APIStatusError("sensitive upstream message",
+                         response=httpx.Response(status, request=httpx.Request("POST", "https://example.org")),
+                         body={"error": {"code": code}})
+    detail = groq_error(exc)
+    assert f"Groq HTTP {status}" in detail
+    assert expected in detail
+    assert "sensitive" not in detail

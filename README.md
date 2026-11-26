@@ -47,7 +47,7 @@ Example response:
 ## How the agent decides
 
 1. The order node reads the order snapshot. Each request gets its own graph state.
-2. The planner sees observations and allowed actions. In Groq mode LangChain requests a structured tool call. The graph validates the choice and runs the selected lookup against the current order.
+2. The planner sees observations and allowed actions. In Groq mode LangChain requests a JSON object containing the next action. The graph validates the choice and runs the selected lookup against the current order.
 3. The lookup appends its observation and returns control to the planner. Each source can be queried once. If only one action remains, the graph takes it directly. A request can use up to two model calls and two source lookups.
 4. A documented carrier exception, delivery scan, or stock shortage enables the finish action. After both sources have been checked, inconclusive evidence yields human review. Python maps evidence to a finding and recommendation. The evidence array records the actual lookup order, which can vary with the model.
 
@@ -55,7 +55,7 @@ The four cases are synthetic snapshots. No external warehouse or carrier account
 
 ## Enable Groq locally
 
-Create a key in the [Groq console](https://console.groq.com/keys). Copy `.env.example` to `.env`, set `PLANNER_MODE=groq`, paste the key into `GROQ_API_KEY`, and set `SERVICE_API_KEY` to a separate random secret. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. The model defaults to `llama-3.3-70b-versatile`; an alternative must support tool calling. Restart Uvicorn with the environment file:
+Create a key in the [Groq console](https://console.groq.com/keys). Copy `.env.example` to `.env`, set `PLANNER_MODE=groq`, paste the key into `GROQ_API_KEY`, and set `SERVICE_API_KEY` to a separate random secret. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. The model defaults to `llama-3.3-70b-versatile`; an alternative must support JSON object mode. Restart Uvicorn with the environment file:
 
 ```powershell
 .\.venv\Scripts\python -m uvicorn app.main:app --env-file .env --port 8000
@@ -96,7 +96,7 @@ docker run --rm --env-file .env -p 8000:8000 parcel-triage
 | Startup fails in Groq mode | Ensure both keys have nonempty values in Render Environment, then redeploy. |
 | Investigation returns 401 | Supply the service key in Swagger Authorize or the X-Service-Key header. |
 | Investigation returns 404 or 422 | Use one of the four seeded IDs and the JSON request shape above. |
-| Investigation returns 503 | Check the Groq credential, model availability, account quota and connectivity. An invalid model action also returns 503; retry that request. |
+| Investigation returns 503 | Read the detail field for the upstream Groq HTTP status or failure category. In Render Logs, search for “Planner failure”. An invalid model action also returns 503; retry that request. |
 | Workflow passes but no deploy appears | Inspect the hook step for its first-setup notice. Verify the hook secret belongs to this service and run the workflow on main. |
 
 ## Source map

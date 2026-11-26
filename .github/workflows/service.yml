@@ -19,12 +19,22 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pytest -q
+      - name: Build the service image
+        run: docker build -t parcel-triage .
       - name: Smoke-test the service image
         run: |
-          docker build -t parcel-triage .
-          docker run -d --name parcel -e PORT=10000 -p 127.0.0.1:10000:10000 parcel-triage
-          curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://localhost:10000/healthz
-          curl -fsS -H 'Content-Type: application/json' -d '{"order_id":"HYD-1001"}' http://localhost:10000/v1/investigations | jq -e '.finding == "carrier_delay"'
+          docker run -d --name parcel -e PLANNER_MODE=demo -e PORT=10000 -p 127.0.0.1:10000:10000 parcel-triage
+          for attempt in {1..30}; do
+            if curl -fs --max-time 2 http://127.0.0.1:10000/healthz >/dev/null; then
+              break
+            fi
+            if [[ "$(docker inspect -f '{{.State.Running}}' parcel)" != true || "$attempt" == 30 ]]; then
+              docker logs parcel
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS -H 'Content-Type: application/json' -d '{"order_id":"HYD-1001"}' http://127.0.0.1:10000/v1/investigations | jq -e '.finding == "carrier_delay"'
   deploy:
     needs: verify
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -37,8 +47,22 @@ jobs:
         env:
           HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
-          if [ -z "$HOOK" ]; then
-            echo "::notice::First setup — add RENDER_DEPLOY_HOOK_URL to enable deployment."
-            exit 0
+          if [[ -z "$HOOK" ]]; then
+            echo "::error::Set the repository Actions secret RENDER_DEPLOY_HOOK_URL to the full Render deploy hook URL."
+            exit 1
           fi
-          curl --fail --silent --show-error --output /dev/null --request POST "${HOOK}&ref=${GITHUB_SHA}"
+          if [[ "$HOOK" != https://api.render.com/deploy/* || "$HOOK" != *"?key="* || "$HOOK" =~ [[:space:]] ]]; then
+            echo "::error::Copy the full deploy hook URL from Render service Settings, without quotes or whitespace."
+            exit 1
+          fi
+          if ! status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --connect-timeout 10 --max-time 30 --request POST \
+              --url-query "ref=$GITHUB_SHA" "$HOOK"); then
+            echo "::error::Could not confirm the hook response. Check Render Events before retrying."
+            exit 1
+          fi
+          case "$status" in
+            2??) echo "Render accepted deployment of $GITHUB_SHA. Check Render Events for the build result." ;;
+            401|404) echo "::error::Render HTTP $status. Check the current hook and that Render is linked to this repository."; exit 1 ;;
+            *) echo "::error::Render rejected the deployment request (HTTP $status). Check the service in Render."; exit 1 ;;
+          esac
