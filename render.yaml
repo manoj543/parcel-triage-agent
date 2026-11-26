@@ -10,7 +10,7 @@ services:
       - key: PLANNER_MODE
         value: groq
       - key: GROQ_MODEL
-        value: llama-3.3-70b-versatile
+        value: openai/gpt-oss-20b
       - key: GROQ_API_KEY
         sync: false
       - key: SERVICE_API_KEY
